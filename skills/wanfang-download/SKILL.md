@@ -1,125 +1,158 @@
 ---
 name: wanfang-download
-description: Download a Wanfang paper's PDF or CAJ. Requires the user to be logged in to Wanfang (个人账号 or 机构 IP). Use when the user explicitly asks to download a paper. This skill is manual-trigger only — do NOT call it autonomously from the researcher agent.
-argument-hint: "[paper URL — optional if already on the detail page]"
+description: Download a Wanfang paper's full-text file (PDF or CAJ — Wanfang picks one based on what's available). Requires the user to be logged in to Wanfang individually or via institutional IP. **User-trigger only — never auto-download from the researcher agent.**
+argument-hint: "[paper URL — optional if already on a detail page]"
 ---
 
 # Wanfang Paper Download
 
-> selectors-verified: pending — first-draft selectors.
+> selectors-verified: 2026-06-16 against `d.wanfangdata.com.cn/periodical/*`. The download button is a real `<a href="...">` element — no click needed, the href can be read directly and navigated to.
 
-Click the PDF (or CAJ) download button on a Wanfang paper detail page. The actual file lands in Chrome's default download folder; this skill does not control where it goes — that's a Chrome setting.
+Trigger the download of a Wanfang paper's full-text. Wanfang serves it as PDF or CAJ depending on what the publisher uploaded; you don't get to choose per-call.
 
 ## Preconditions
 
-1. User must be logged in to Wanfang, OR the browser must be on an institutional IP that gives access.
-2. The detail page must offer a download button — open-access papers always do; some require a subscription tier.
-3. Only invoke when the user explicitly says "下载" / "download" / "save the PDF". Never auto-trigger.
+1. Logged into Wanfang individually OR on an institutional IP. Check: visit `https://d.wanfangdata.com.cn/periodical/{any-id}` and confirm the top-right shows a user name (e.g. `martianhu` or `{机构}图书馆`) rather than a `登录` link.
+2. The paper offers a download (open-access or institution-subscribed). Wanfang renders the `<a class="download buttonItem">` regardless of access, but the resulting URL serves an error page when access is denied.
+3. **The user explicitly said "下载" / "download" / "save the PDF".** Never auto-trigger.
 
 ## Arguments
 
 `$ARGUMENTS` is optional:
 - URL → navigate there first.
-- Empty → assume already on detail page.
+- Empty → assume the current Chrome tab is already a detail page.
 
 ## Steps
 
 ### 1. Navigate (if URL given)
 
-### 2. Check login + access (single evaluate_script)
+`mcp__chrome-devtools__navigate_page` → supplied URL. Otherwise skip.
+
+### 2. Read the download URL (single evaluate_script)
 
 ```javascript
 async () => {
-  await new Promise(r => setTimeout(r, 600));
+  await new Promise((r, j) => {
+    let n = 0;
+    const c = () => {
+      if (document.querySelector('.download.buttonItem, .onlineRead.buttonItem')) r();
+      else if (++n > 40) j('timeout');
+      else setTimeout(c, 500);
+    };
+    c();
+  });
 
-  // Login indicator — Wanfang shows 登录 link when logged out
-  const loginLink = Array.from(document.querySelectorAll('a, [class*="login"]'))
-    .find(a => a.innerText && a.innerText.trim() === '登录');
-  if (loginLink && loginLink.offsetParent !== null) {
-    return { status: 'not_logged_in', hint: '请在 Chrome 中登录万方或切到机构 IP 后重试' };
-  }
-
-  // Captcha check
+  // Captcha
   const gt = document.querySelector('.geetest_panel_box, .geetest_holder, #captcha-wrap');
   if (gt && gt.getBoundingClientRect().top >= 0 && gt.offsetParent !== null) {
     return { status: 'captcha' };
   }
 
-  // Find PDF / CAJ buttons. Wanfang labels them with text 在线阅读 / 下载 / PDF下载 / CAJ下载
-  const buttons = Array.from(document.querySelectorAll('a, button'));
-  const findBtn = (label) =>
-    buttons.find(b => b.innerText && b.innerText.replace(/\s/g, '').includes(label) && b.offsetParent !== null);
+  // Login indicator — a 登录 link visible means not logged in (institution session expired)
+  const loginLink = Array.from(document.querySelectorAll('a, span'))
+    .find(el => el.innerText?.trim() === '登录' && el.offsetParent !== null);
+  if (loginLink) {
+    return { status: 'not_logged_in', hint: '请在 Chrome 里登录万方或确认机构 IP 有效后重试' };
+  }
 
-  const pdfBtn = findBtn('PDF下载') || findBtn('PDF') || findBtn('下载');
-  const cajBtn = findBtn('CAJ下载') || findBtn('CAJ');
-  const onlineBtn = findBtn('在线阅读');
+  // The download button is <a class="download buttonItem" href="https://oss.wanfangdata.com.cn/file/download/{shortType}_{id}.aspx" target="_blank">
+  const dlAnchor = document.querySelector('a.download.buttonItem');
+  if (!dlAnchor) {
+    return { status: 'no_download', hint: '本文未提供下载按钮（可能不开放、付费或仅在线阅读）' };
+  }
+
+  const href = dlAnchor.href || dlAnchor.getAttribute('href');
+  if (!href) {
+    return { status: 'no_href', hint: '下载按钮存在但 href 为空——通常意味着需要付费或登录验证' };
+  }
 
   return {
     status: 'ready',
-    hasPdf: !!pdfBtn,
-    hasCaj: !!cajBtn,
-    hasOnline: !!onlineBtn,
-    title: document.querySelector('h1, [class*="title"]')?.innerText?.trim() || ''
+    downloadUrl: href,
+    title: document.querySelector('.detailTitle')?.innerText?.trim() || '',
+    paperId: (location.pathname.match(/\/([^\/]+)$/) || [])[1] || ''
   };
 }
 ```
 
-If status is `not_logged_in` or `captcha`, stop and tell the user — do **not** keep clicking.
+### 3. Confirm with user before triggering
 
-### 3. Click download (second evaluate_script)
+If `status === 'ready'`, show the URL and ask: "确认下载到默认下载目录吗？"
 
-```javascript
-async () => {
-  const format = "YOUR_FORMAT"; // "pdf" (default) or "caj"
-  const buttons = Array.from(document.querySelectorAll('a, button'));
-  const findBtn = (label) =>
-    buttons.find(b => b.innerText && b.innerText.replace(/\s/g, '').includes(label) && b.offsetParent !== null);
+Only after explicit confirmation:
 
-  let btn;
-  if (format === 'caj') {
-    btn = findBtn('CAJ下载') || findBtn('CAJ');
-  } else {
-    btn = findBtn('PDF下载') || findBtn('PDF') || findBtn('下载');
-  }
+### 4. Trigger the download
 
-  if (!btn) return { error: `${format.toUpperCase()} 下载按钮未找到，可能本文不提供该格式` };
+`mcp__chrome-devtools__navigate_page` with `url: downloadUrl`.
 
-  btn.scrollIntoView({ block: 'center' });
-  btn.click();
+Wanfang's `oss.wanfangdata.com.cn/file/download/*.aspx` responds with `Content-Disposition: attachment`, so Chrome will save the file to its default download folder rather than render it. The current tab navigates to the download URL but the page itself stays whatever the last loaded URL was (downloads don't replace page content).
 
-  return { ok: true, clicked: btn.innerText.trim() };
-}
-```
+### 5. Verify + report
 
-### 4. Wait + report
+Wait 2 seconds. Then:
 
-After click, wait ~3 seconds. Wanfang may either:
-- Start direct download (Chrome download bar appears) — best case.
-- Open a popup window asking for membership / pay — alert the user.
-- Show a "您今天的下载次数已达上限" toast — alert the user.
+- The file should appear in Chrome's default download folder:
+  - Windows: `%USERPROFILE%\Downloads`
+  - macOS: `~/Downloads`
+  - Linux: `~/Downloads`
+- The file name is `{shortType}_{id}.pdf` or `{shortType}_{id}.caj` depending on what Wanfang served.
 
-Either way, report what happened. If a new tab opens (downloads sometimes do), use `list_pages` to find and inspect it.
+Report to the user with the expected filename:
 
 ```
-已点击 PDF 下载。请在 Chrome 下载栏 / 下载文件夹中确认 "{title}.pdf"。
+已触发下载：{title}
+预期文件名：perio_jsjxb202402003.pdf 或 perio_jsjxb202402003.caj
+默认目录：%USERPROFILE%\Downloads
+URL: {downloadUrl}
 ```
 
-## Default download folder
+If you have shell access on the user's machine and want to confirm, list the Downloads folder for files modified in the last minute:
 
-Chrome's default download path is OS-specific:
+```bash
+# Windows PowerShell
+Get-ChildItem "$env:USERPROFILE\Downloads" | Where-Object { $_.LastWriteTime -gt (Get-Date).AddMinutes(-1) }
+```
 
-- Windows: `%USERPROFILE%\Downloads`
-- macOS: `~/Downloads`
-- Linux: `~/Downloads`
+## Status semantics
 
-You can override it in `chrome://settings/downloads`. The skill does **not** read this setting — just remind the user.
+| Status | Meaning | Action |
+|--------|---------|--------|
+| `ready` | Logged in + download anchor has href | Confirm with user, then trigger |
+| `not_logged_in` | 登录 link visible | Stop. Tell user how to log in. |
+| `captcha` | Geetest panel up | Stop. Wait for user to solve. |
+| `no_download` | No `.download.buttonItem` at all | Tell user the paper offers no download (may be online-read only or 原文传递). |
+| `no_href` | Anchor exists but href empty | Likely paywall / sub-only. Tell user; suggest checking institution access. |
 
-## Verified selectors (first-draft)
+## URL pattern
 
-| Element | Heuristic |
-|---------|-----------|
-| Login indicator | An `<a>` or `[class*="login"]` whose visible text equals "登录" |
-| Download buttons | Any visible `<a>` or `<button>` whose innerText contains "PDF下载", "CAJ下载", "下载", "在线阅读" |
-| Captcha | Same as wanfang-search |
+Verified for periodicals:
 
-## Tool calls: 2-3 (optional navigate + check + click)
+```
+https://oss.wanfangdata.com.cn/file/download/perio_{paperId}.aspx
+```
+
+Where:
+- `perio` is the short-type prefix for periodical (NOT `periodical_` — Wanfang abbreviates here while keeping `periodical_` in `.title-id-hidden`).
+- `paperId` is the magazine-prefixed id (e.g. `jsjxb202402003`).
+
+For other resource types (thesis / conference / patent / standard), the prefix likely follows a similar shorthand (`thesis`, `conf`, `patent`, `std`) but **has not been verified yet**. **Always read the URL from the DOM** (`a.download.buttonItem[href]`) rather than synthesizing — it's a one-element read and survives whatever shorthand Wanfang uses internally.
+
+## Captcha detection
+
+Same as `wanfang-search`.
+
+## Verified selectors (2026-06-16, `/periodical/*` detail page)
+
+| Element | Selector | Notes |
+|---------|----------|-------|
+| 下载按钮 | `a.download.buttonItem` | Real anchor with `href` to oss.wanfangdata.com.cn — read href directly |
+| 在线阅读按钮 | `a.onlineRead.buttonItem` | Has no href; JS handler. Different skill if needed. |
+| 登录链接 | any `a`/`span` with `innerText === '登录'` and `offsetParent !== null` | Indicates not logged in |
+| Logged-in identity | top bar contains user name + institution | Bonus signal for the "ready" path |
+| Geetest captcha | `.geetest_panel_box`, `.geetest_holder` | |
+
+## Tool calls
+
+- 1 evaluate_script to read the download URL + status
+- 1 navigate_page to trigger the download (after user confirms)
+- Optional 1 Bash to verify the downloaded file landed
