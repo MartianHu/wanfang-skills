@@ -118,13 +118,24 @@ claude
 - **批量导出** — 从结果页一次抓多条记录，无需逐篇进详情页
 - **验证码感知** — 检测到 Geetest 滑块或字符验证码时自动暂停并提示
 
-### Selectors 验证说明
+### Selectors 验证状态
 
-⚠️ **重要**：万方站点是 Vue SPA，class 命名相对稳定但仍会改版。本仓库 SKILL.md 给出的是 **first-draft selectors**（按当前公开页面合理推断）。首次使用时建议：
+**全部 10 个 SKILL.md 的 selectors 均已 2026-06-16 在 `wanfangdata.com.cn` 真实页面上实测通过**（测试机构 IP：南京理工大学图书馆）。每个 SKILL.md 顶部都带 `selectors-verified: 2026-06-16` 标记，末尾的 **Verified selectors** 表列出实测选择器、坑点、resource-type 变种。
 
-1. 打开 Chrome DevTools 在万方对应页面上核对 SKILL.md 末尾的 **Verified selectors** 表；
-2. 如有不一致，修改 SKILL.md 中对应选择器（多数情况下只改 class 名）；
-3. 把你的修订提个 PR 回来，整个社区都受益。
+| 技能 | 验证目标 URL | 关键坑点 |
+|------|--------------|----------|
+| wanfang-search | `s.wanfangdata.com.cn/paper?q=` | title 不是 `<a>`；`.authors` 类同时承载作者和日期；`.stat-item.download` 重复 |
+| wanfang-paper-detail | `d.wanfangdata.com.cn/periodical/{id}` | 关键词 innerText 无分隔符，必须读 `.itemKeyword > a`；`.publish.list` 是重复块 |
+| wanfang-journal-search | `s.wanfangdata.com.cn/magazine?q=` | 真实路由是 `/magazine` 而非 `/perio` 或 `/journal` |
+| wanfang-journal-index | `c.wanfangdata.com.cn/magazine/{id}` | `.value.title` attr 保全文；h1 与 tag 粘连需反向剥离 |
+| wanfang-journal-toc | `.../{id}?publishYear=&issueNum=` | paper id 不在 DOM，按 `{mag}{yyyy}{mm}{seq:03d}` 合成；section header 内联 |
+| wanfang-export | `.export-page` 在线渲染 | 9 种格式同时展开，按内容前缀识别；推 Zotero 默认走 EndNote（BibTeX 主键有空格） |
+| wanfang-download | `a.download.buttonItem[href]` | href 直接读，不用点击；URL 是 `oss.wanfangdata.com.cn/file/download/perio_{id}.aspx` |
+| wanfang-advanced-search | `?q=Field:value AND ...` | URL 接 Solr/PQ 表达式，9 种 resource type 各有路径 |
+| wanfang-parse-results | inherited from search | 按 `location.pathname` 分流 |
+| wanfang-navigate-pages | `?p=N&o={field,order}` | sort 是 URL-encoded JSON；只有 3 种排序（无"下载" sort） |
+
+如果 Wanfang 改版导致 selectors 失效，每个 SKILL.md 末尾的表格清单可作为修订的最小诊断范围。修订后请同步更新 frontmatter 的 `selectors-verified:` 日期，并提个 PR。
 
 ### 项目结构
 
@@ -182,6 +193,12 @@ Claude Code skills that let Claude interact with [Wanfang Data (万方数据)](h
 ### Agent
 
 **`wanfang-researcher`** — orchestrates all 10 skills. Detects Geetest slider / character captchas (pauses for manual resolution), manages tabs, and runs multi-step workflows like "search → filter → export to Zotero".
+
+### Selectors verification
+
+All 10 SKILL.md files were live-tested on `wanfangdata.com.cn` on 2026-06-16 (institutional IP: 南京理工大学图书馆). Each SKILL.md carries a `selectors-verified: 2026-06-16` header and a `Verified selectors` table at the end with the actual selectors used, gotchas, and resource-type variants.
+
+If Wanfang's frontend changes and selectors break, the per-skill table is your minimum diagnostic scope. After fixing, bump the `selectors-verified:` date in the frontmatter and send a PR.
 
 ---
 
