@@ -1,127 +1,164 @@
 ---
 name: wanfang-export
-description: Export Wanfang paper(s) to Zotero, or output GB/T 7714 citation text / RIS / EndNote. Use when the user wants to "save this to Zotero", "give me the citation", or batch-export search results.
-argument-hint: "[zotero|ris|endnote|gbt7714]  (default: zotero)"
+description: Export a Wanfang paper's citation in 9 formats (GB/T 7714 / MLA / APA / EndNote / BibTeX / RefWorks / NoteExpress / XML / GB/T 7714 long-form with abstract), or push to a locally-running Zotero. Use when the user wants to "save this to Zotero", "give me the citation", or "导出引用".
+argument-hint: "[zotero|gbt7714|mla|apa|endnote|bibtex|refworks|noteexpress|xml]  (default: zotero)"
 ---
 
 # Wanfang Export
 
-> selectors-verified: pending — first-draft selectors.
+> selectors-verified: 2026-06-16 against `d.wanfangdata.com.cn/periodical/*`. Single-paper export only; **batch export from search results is NOT yet verified** — call it out if user asks for it.
 
-Two modes:
-
-- **Single paper** (on detail page) — export by clicking Wanfang's 导出 button and choosing format.
-- **Batch from results** — pick checkboxes on the search results page and use the batch-export bar.
-
-Then either push to Zotero via the Zotero Connector HTTP API or just return the citation text.
+The "引用" panel on a Wanfang detail page is **rendered in-place** (not a modal popup) and shows all 9 formats stacked. No tab switching needed — open the panel once, read whichever format(s) you want.
 
 ## Arguments
 
-`$ARGUMENTS` is a target format:
-- `zotero` (default) — push to running Zotero Standalone via local API
-- `ris` — return RIS text (can be pasted into any reference manager)
-- `endnote` — return EndNote XML / .enw
-- `gbt7714` — return GB/T 7714 plain-text citation
+`$ARGUMENTS` selects a target format:
 
-## Step 1A: single-paper export (detail page)
+| Value | What you get |
+|-------|--------------|
+| `zotero` (default) | Push to local Zotero via the EndNote text format (most complete metadata: Chinese + transliterated authors, English journal title, keywords, abstract) |
+| `gbt7714` | Clean GB/T 7714-2015 plain-text citation (no `[1]` prefix, no abstract) |
+| `mla` | MLA-style citation |
+| `apa` | APA-style citation |
+| `endnote` | Raw EndNote text format (`%0/%A/%T/...`) — paste into Zotero/Mendeley/EndNote |
+| `bibtex` | BibTeX (`@article{...}`) — see caveat below |
+| `refworks` | RefWorks/NoteExpress tagged format (`RT Journal / T1 / ...`) |
+| `noteexpress` | NoteExpress curly format (`{Reference Type}: Journal Article / {Title}: ...`) |
+| `xml` | Wanfang Bibliographies XML (custom, not standard EndNote XML) |
+| `gbt7714_long` | GB/T 7714 with `[1]` prefix + author institution + abstract (good for inserting into a literature-review draft) |
 
-```javascript
-async () => {
-  // Find the 导出 / 引用 button. Wanfang detail page surfaces it as a button or dropdown menu item.
-  const buttons = Array.from(document.querySelectorAll('a, button'));
-  const exportBtn = buttons.find(b =>
-    b.innerText && b.innerText.replace(/\s/g, '').match(/导出|引用|参考文献/) && b.offsetParent !== null
-  );
-  if (!exportBtn) return { error: '导出按钮未找到' };
-  exportBtn.scrollIntoView({ block: 'center' });
-  exportBtn.click();
-  await new Promise(r => setTimeout(r, 500));
+## Steps
 
-  return { ok: true, openedExportPanel: true };
-}
-```
+### 1. Verify we're on a detail page
 
-Then a popup or dropdown appears with format options. Use a follow-up `evaluate_script` to click the desired option:
+The current Chrome tab must be on `d.wanfangdata.com.cn/{type}/{id}`. If not, navigate first using the URL passed in (or fail with an error pointing the user at `wanfang-paper-detail`).
+
+### 2. Open the 引用 panel (single evaluate_script)
 
 ```javascript
 async () => {
-  const fmt = "YOUR_FORMAT"; // "RIS" | "EndNote" | "GB/T 7714" | "BibTeX" ...
-  const tabs = Array.from(document.querySelectorAll('a, button, li, [class*="tab"]'));
-  const target = tabs.find(t => t.innerText && t.innerText.includes(fmt) && t.offsetParent !== null);
-  if (!target) return { error: `format tab ${fmt} not found` };
-  target.click();
-  await new Promise(r => setTimeout(r, 400));
+  // The panel may already be open from a prior call. Skip if so.
+  if (document.querySelector('.export-page')) return { ok: true, already_open: true };
 
-  // Read the rendered citation text — Wanfang usually fills a textarea or pre
-  const text =
-    document.querySelector('textarea, pre, [class*="export-content"], [class*="cite-content"]')?.value ||
-    document.querySelector('textarea, pre, [class*="export-content"], [class*="cite-content"]')?.innerText ||
-    '';
+  // Find the 引用 button — it's a <span class="last-btn-text"> whose innerText is exactly "引用"
+  const btn = Array.from(document.querySelectorAll('span.last-btn-text'))
+    .find(s => s.innerText.trim() === '引用');
+  if (!btn) return { error: 'no 引用 button — not on a detail page?' };
 
-  return { ok: true, format: fmt, text: text.trim() };
+  btn.scrollIntoView({ block: 'center' });
+  btn.click();
+
+  // Wait for the export panel to render
+  await new Promise((r, j) => {
+    let n = 0;
+    const c = () => {
+      if (document.querySelector('.export-page .export-tab-pane')) r();
+      else if (++n > 30) j('timeout opening 引用 panel');
+      else setTimeout(c, 300);
+    };
+    c();
+  });
+
+  return { ok: true, opened: true };
 }
 ```
 
-## Step 1B: batch export from results page
-
-When called from a results page (URL on `/paper`, `/thesis`, etc.) and the user said "导出前 N 条" or "导出选中":
+### 3. Read formats (second evaluate_script)
 
 ```javascript
 async () => {
-  const n = YOUR_N; // how many top results to export, or null = use existing checkbox state
+  const out = { citations: {}, formats: {} };
 
-  if (n) {
-    // Check top-N checkboxes
-    const boxes = document.querySelectorAll('.normal-list input[type=checkbox], [class*="result-item"] input[type=checkbox]');
-    Array.from(boxes).slice(0, n).forEach(b => { if (!b.checked) b.click(); });
-  }
+  // The 3 "复制" cards above the format dumps:
+  // each .export-reference-title (the header) is followed by its content as nextElementSibling.
+  document.querySelectorAll('.export-reference-title').forEach(title => {
+    const txt = title.innerText;
+    const key = txt.includes('GB/T 7714') ? 'gbt7714'
+              : txt.includes('MLA') ? 'mla'
+              : txt.includes('APA') ? 'apa'
+              : null;
+    if (!key) return;
+    const content = title.nextElementSibling;
+    if (content) out.citations[key] = content.innerText.trim();
+  });
 
-  // Click the floating batch-export bar
-  const batchBtn = Array.from(document.querySelectorAll('a, button')).find(
-    b => b.innerText && b.innerText.replace(/\s/g, '').match(/批量导出|导出|参考文献/) && b.offsetParent !== null
-  );
-  if (!batchBtn) return { error: '批量导出按钮未找到（也许还没勾选任何条目）' };
-  batchBtn.click();
-  await new Promise(r => setTimeout(r, 800));
+  // The 6 .export-tab-pane blocks — identify by content prefix (no stable labels).
+  document.querySelectorAll('.export-tab-pane').forEach(p => {
+    const txt = p.innerText.trim();
+    if (txt.startsWith('[1]')) out.formats.gbt7714_long = txt;
+    else if (txt.startsWith('{Reference Type}')) out.formats.noteexpress = txt;
+    else if (/^RT \S/.test(txt)) out.formats.refworks = txt;
+    else if (txt.startsWith('<?xml')) out.formats.xml = txt;
+    else if (txt.startsWith('%0 ')) out.formats.endnote = txt;
+    else if (/^@\w+\s*\{/.test(txt)) out.formats.bibtex = txt;
+  });
 
-  return { ok: true };
+  return out;
 }
 ```
 
-Then the same format-tab click + textarea read as in Step 1A.
+### 4. Dispatch on target format
 
-## Step 2: push to Zotero
-
-Zotero Standalone listens on `http://127.0.0.1:23119/connector/` when running. The script `scripts/push_to_zotero.py` posts an RIS payload to `/connector/saveItems` (the same endpoint the Zotero Connector browser extension uses).
-
-Pre-conditions:
-- Zotero desktop is open
-- Better-BibTeX add-on optional (but recommended for stable citekeys)
-
-Invoke:
+- For `gbt7714` / `mla` / `apa` → return `out.citations[format]`.
+- For `endnote` / `bibtex` / `refworks` / `noteexpress` / `xml` / `gbt7714_long` → return `out.formats[format]`.
+- For `zotero` → take `out.formats.endnote` (preferred — has the richest metadata) and pipe to the Zotero connector:
 
 ```bash
-python scripts/push_to_zotero.py --ris "$(cat result.ris)" --collection "Wanfang"
+python "C:/Users/Syn/.claude/skills/wanfang-export/scripts/push_to_zotero.py" \
+    --endnote-file /tmp/citation.enw
 ```
 
-The script returns the created itemKey or an error. Pass `--collection` to drop the item into a specific Zotero collection (created on the fly if it doesn't exist).
+Or pipe via stdin if your platform's shell supports it. The Python script supports `--ris`/`--ris-file`, `--bibtex`/`--bibtex-file`, `--endnote-file`. EndNote is recommended for Wanfang because:
+- Wanfang's BibTeX has **spaces in the citation key** (`@article{张鹏 2024 跨摄像头多目标跟踪方法综述 ,`) — non-conformant; some parsers will choke.
+- Wanfang's BibTeX `author={}` field carries only the transliterated English names; Chinese names are lost.
+- EndNote keeps both `%A 张鹏` (original) AND `%H ZHANG Peng` (transliteration), plus `%K` keywords, `%X` abstract, `%R` DOI.
 
-## Step 3: report
+### 5. Report
 
-- For `zotero`: confirm with item key, link to local Zotero (`zotero://select/library/items/{key}`).
-- For `ris` / `endnote` / `gbt7714`: print the citation text in a fenced code block; the user can copy.
+For text formats — wrap in a fenced code block so the user can copy:
 
-## Verified selectors (first-draft)
+```
+GB/T 7714 引用：
 
-| Element | Heuristic |
-|---------|-----------|
-| Export / cite button | Visible `<a>`/`<button>` whose text contains 导出 / 引用 / 参考文献 |
-| Format tabs | Click target whose innerText includes RIS / EndNote / GB/T 7714 / BibTeX |
-| Citation text container | `<textarea>` (most common), `<pre>`, `[class*="export-content"]`, `[class*="cite-content"]` |
-| Result checkbox | `.normal-list input[type=checkbox]`, `[class*="result-item"] input[type=checkbox]` |
+\`\`\`
+{citation text}
+\`\`\`
+```
 
-## Files
+For Zotero — confirm the push and link to Zotero:
 
-- `scripts/push_to_zotero.py` — small helper for Zotero Connector API. Pure stdlib (urllib), no extra dependencies. Run `python scripts/push_to_zotero.py --help`.
+```
+已推送到 Zotero ✅
+在 Zotero 桌面端打开：zotero://select/library
+```
 
-## Tool calls: 2-4 (export click + format click + optional batch checkboxes, then Bash for Zotero push)
+Skip silently if Zotero returned an error — the Python script exits non-zero and prints diagnostics to stderr.
+
+## Batch export from search results (UNVERIFIED)
+
+The original cnki-skills flow checks N result-page checkboxes and clicks a batch-export bar. This SKILL.md describes the single-paper flow only; batch hasn't been verified on Wanfang yet. If the user asks to batch-export from search results, either:
+- Loop through individual paper URLs (use `wanfang-search` → take top N → for each, navigate + run this skill).
+- Or tell the user the batch path is pending verification and offer the loop fallback.
+
+## Known caveats
+
+1. **BibTeX cite-key has spaces** — non-standard; works in Zotero (forgiving) but breaks `bibtex`/`biblatex` directly without manual cleanup. The Python helper can be extended to rewrite the key before posting if this becomes a pain point.
+2. **`%H` in EndNote text is non-standard** — it's the field Wanfang uses for "translated author". Standard EndNote uses `%H` for "header date" or similar. Zotero ignores unknown tags silently.
+3. **Wanfang's XML is NOT EndNote XML** — don't try to feed it to a generic EndNote XML importer; it's a Wanfang-custom Bibliographies XML schema.
+4. **Abstract is included in all formats** — if the user wants citation only, trim by line or use the `mla` / `apa` / clean `gbt7714` (no `_long`).
+
+## Verified selectors (2026-06-16, `/periodical/*` detail page)
+
+| Element | Selector | Notes |
+|---------|----------|-------|
+| 引用 button | `span.last-btn-text` filtered by `innerText === '引用'` | Triggers in-page panel render (not modal) |
+| Export panel root | `.export-page` | Presence = panel is open |
+| Per-format dump | `.export-tab-pane` | 6 blocks, all visible at once — identify by content prefix |
+| "复制" citation cards | `.export-reference-title` | 3 cards: GB/T 7714 / MLA / APA. Content is `nextElementSibling`. |
+| Citation content | `.export-reference-title + *` | Plain text in the next sibling |
+
+## Tool calls
+
+- 1 evaluate_script to open the panel (if needed)
+- 1 evaluate_script to read formats
+- 1 Bash to invoke `push_to_zotero.py` (if target is zotero)
