@@ -40,11 +40,34 @@
 
 ### 安装方法
 
-#### 1. 安装 Chrome DevTools MCP 服务器
+#### 1. 安装 Chrome DevTools MCP 服务器（关键：必须加 `--browser-url`）
+
+⚠️ **常见坑**：`chrome-devtools-mcp` 默认会自己 spawn 一个 Chrome 实例，**不会**用你已经打开的 Chrome。要让 MCP 接到你登录过万方的 Chrome，必须在 args 里加上 `--browser-url=http://127.0.0.1:9222`。
+
+如果用 marketplace 插件方式安装（`claude-plugins-official/chrome-devtools-mcp`），需要手动改它的 `plugin.json`：
+
+```json
+// ~/.claude/plugins/cache/claude-plugins-official/chrome-devtools-mcp/<ver>/.claude-plugin/plugin.json
+{
+  "mcpServers": {
+    "chrome-devtools": {
+      "command": "npx",
+      "args": [
+        "chrome-devtools-mcp@<ver>",
+        "--browser-url=http://127.0.0.1:9222"
+      ]
+    }
+  }
+}
+```
+
+如果用 `claude mcp add` 手工加，加 `--` 后面带上参数：
 
 ```bash
-claude mcp add chrome-devtools -- npx -y chrome-devtools-mcp@latest
+claude mcp add chrome-devtools -- npx -y chrome-devtools-mcp@latest --browser-url=http://127.0.0.1:9222
 ```
+
+改完后 **重启 Claude Code**（或 `/reload-plugins` 如果你的版本支持热重启 MCP）让新配置生效。
 
 #### 2. 安装 Wanfang 技能
 
