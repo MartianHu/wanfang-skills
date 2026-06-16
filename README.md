@@ -120,7 +120,7 @@ claude
 
 ### Selectors 验证状态
 
-**全部 10 个 SKILL.md 的 selectors 均已 2026-06-16 在 `wanfangdata.com.cn` 真实页面上实测通过**（测试机构 IP：南京理工大学图书馆）。每个 SKILL.md 顶部都带 `selectors-verified: 2026-06-16` 标记，末尾的 **Verified selectors** 表列出实测选择器、坑点、resource-type 变种。
+**全部 10 个 SKILL.md 的 selectors 均已 2026-06-16 在 `wanfangdata.com.cn` 真实页面上实测通过**（测试环境为已登录的机构 IP 会话）。每个 SKILL.md 顶部都带 `selectors-verified: 2026-06-16` 标记，末尾的 **Verified selectors** 表列出实测选择器、坑点、resource-type 变种。
 
 | 技能 | 验证目标 URL | 关键坑点 |
 |------|--------------|----------|
@@ -196,7 +196,7 @@ Claude Code skills that let Claude interact with [Wanfang Data (万方数据)](h
 
 ### Selectors verification
 
-All 10 SKILL.md files were live-tested on `wanfangdata.com.cn` on 2026-06-16 (institutional IP: 南京理工大学图书馆). Each SKILL.md carries a `selectors-verified: 2026-06-16` header and a `Verified selectors` table at the end with the actual selectors used, gotchas, and resource-type variants.
+All 10 SKILL.md files were live-tested on `wanfangdata.com.cn` on 2026-06-16 from a logged-in institutional-IP session. Each SKILL.md carries a `selectors-verified: 2026-06-16` header and a `Verified selectors` table at the end with the actual selectors used, gotchas, and resource-type variants.
 
 If Wanfang's frontend changes and selectors break, the per-skill table is your minimum diagnostic scope. After fixing, bump the `selectors-verified:` date in the frontmatter and send a PR.
 

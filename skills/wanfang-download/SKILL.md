@@ -12,7 +12,7 @@ Trigger the download of a Wanfang paper's full-text. Wanfang serves it as PDF or
 
 ## Preconditions
 
-1. Logged into Wanfang individually OR on an institutional IP. Check: visit `https://d.wanfangdata.com.cn/periodical/{any-id}` and confirm the top-right shows a user name (e.g. `martianhu` or `{机构}图书馆`) rather than a `登录` link.
+1. Logged into Wanfang individually OR on an institutional IP. Check: visit `https://d.wanfangdata.com.cn/periodical/{any-id}` and confirm the top-right shows a user name or `{institution}图书馆` rather than a `登录` link.
 2. The paper offers a download (open-access or institution-subscribed). Wanfang renders the `<a class="download buttonItem">` regardless of access, but the resulting URL serves an error page when access is denied.
 3. **The user explicitly said "下载" / "download" / "save the PDF".** Never auto-trigger.
 

@@ -104,7 +104,8 @@ async () => {
 - For `zotero` → take `out.formats.endnote` (preferred — has the richest metadata) and pipe to the Zotero connector:
 
 ```bash
-python "C:/Users/Syn/.claude/skills/wanfang-export/scripts/push_to_zotero.py" \
+# Path differs per OS — adjust to your skills install root.
+python "$HOME/.claude/skills/wanfang-export/scripts/push_to_zotero.py" \
     --endnote-file /tmp/citation.enw
 ```
 
